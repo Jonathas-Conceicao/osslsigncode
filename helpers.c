@@ -381,6 +381,31 @@ ASN1_OCTET_STRING *spc_indirect_data_content_get(BIO *hash, FILE_FORMAT_CTX *ctx
     return content;
 }
 
+static void remove_signing_time(PKCS7 *p7)
+{
+    STACK_OF(PKCS7_SIGNER_INFO) *sinfos = PKCS7_get_signer_info(p7);
+    if (!sinfos) return;
+
+    for (int i = 0; i < sk_PKCS7_SIGNER_INFO_num(sinfos); i++) {
+        PKCS7_SIGNER_INFO *si = sk_PKCS7_SIGNER_INFO_value(sinfos, i);
+        if (!si || !si->auth_attr) continue;
+
+        int num_attrs = sk_X509_ATTRIBUTE_num(si->auth_attr);
+        for (int j = 0; j < num_attrs; j++) {
+            X509_ATTRIBUTE *attr = sk_X509_ATTRIBUTE_value(si->auth_attr, j);
+            const ASN1_OBJECT *obj = X509_ATTRIBUTE_get0_object(attr);
+            if (OBJ_obj2nid(obj) == NID_pkcs9_signingTime) {
+                /* Remove the attribute from the stack */
+                X509_ATTRIBUTE *removed = sk_X509_ATTRIBUTE_delete(si->auth_attr, j);
+                if (removed) {
+                    X509_ATTRIBUTE_free(removed);
+                }
+                break; /* signingTime appears at most once */
+            }
+        }
+    }
+}
+
 /*
  * Signs the data and place the signature in p7
  * [in, out] p7: new PKCS#7 signature
@@ -402,6 +427,9 @@ int pkcs7_sign_content(PKCS7 *p7, const u_char *data, int len)
         BIO_free_all(p7bio);
         return 0; /* FAILED */
     }
+
+    remove_signing_time(p7);
+
     BIO_free_all(p7bio);
     return 1; /* OK */
 }
